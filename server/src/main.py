@@ -1,5 +1,8 @@
-from fastapi import FastAPI
+import os
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from src.auth.routes import router as auth_router
 from src.users.controller import router as users_router
@@ -8,7 +11,7 @@ from src.shoutout_reports.controller import router as reports_router
 from src.admin.controller import router as admin_router
 from src.notifications.controller import router as notifications_router
 from src.analytics.controller import router as analytics_router
-from src.database.core import engine, Base
+from src.database.core import SessionLocal
 
 # Import all entities to ensure they are registered with Base.metadata
 from src.entities.user import User
@@ -39,9 +42,24 @@ def read_root():
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    db = SessionLocal()
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "healthy", "database": "connected"}
+    except Exception as e:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "database": "disconnected", "detail": type(e).__name__},
+        )
+    finally:
+        db.close()
 
-import os
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+    )
 
 # Explicit Allowed Origins
 allowed_origins = [

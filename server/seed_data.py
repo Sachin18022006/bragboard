@@ -7,7 +7,13 @@ from src.auth.auth import hash_password
 def seed():
     create_db_tables()
     db = next(get_db())
+    try:
+        _run_seed(db)
+    finally:
+        db.close()
 
+
+def _run_seed(db):
     print("Checking existing users...")
     # Find or create Sachin
     sachin = db.query(User).filter(User.email == "sachin12345@gmail.com").first()
@@ -24,13 +30,12 @@ def seed():
         db.commit()
         db.refresh(sachin)
     else:
-        sachin.name = "Sachin"
-        sachin.role = "admin"
-        sachin.department = "Engineering"
-        sachin.password_hash = hash_password("0987654321")
+        changed = False
         if not sachin.employee_id:
             sachin.employee_id = "EMP-1001"
-        db.commit()
+            changed = True
+        if changed:
+            db.commit()
 
     # Find or create Adam Admin
     adam = db.query(User).filter(User.email == "Adam123@gmail.com").first()
@@ -100,13 +105,11 @@ def seed():
         tag_cache[tag_clean] = t
         return t
 
-    # Check if shoutouts already exist
+    # Check if shoutouts already exist — preserve existing user activity across restarts
     existing_count = db.query(Shoutout).count()
     if existing_count > 0:
-        print(f"Shoutouts already exist ({existing_count}). Cleaning up to seed fresh vibrant activity...")
-        db.query(Comment).delete()
-        db.query(Shoutout).delete()
-        db.commit()
+        print(f"Shoutouts already exist ({existing_count}). Skipping demo shoutout seed.")
+        return
 
     now = datetime.datetime.utcnow()
 
@@ -262,6 +265,7 @@ def seed():
         }
     ]
 
+    created_shoutouts = []
     for item in shoutouts_spec:
         sender_obj = user_map.get(item["sender"])
         if not sender_obj:
@@ -289,6 +293,7 @@ def seed():
         db.add(shout)
         db.commit()
         db.refresh(shout)
+        created_shoutouts.append(shout)
 
         for c_author, c_text, c_hours in item["comments"]:
             ca_obj = user_map.get(c_author)
@@ -308,7 +313,7 @@ def seed():
     from src.entities.notification import Notification
     if db.query(Notification).count() == 0:
         ananya = db.query(User).filter(User.email == "Ananya123@gmail.com").first()
-        ananya_id = ananya.id if ananya else 2
+        ananya_id = ananya.id if ananya else adam.id
         notifications_data = [
             Notification(
                 recipient_id=sachin.id,
@@ -328,7 +333,7 @@ def seed():
             ),
             Notification(
                 recipient_id=sachin.id,
-                sender_id=user_map.get("Priya Sharma").id if user_map.get("Priya Sharma") else 3,
+                sender_id=user_map.get("Priya Sharma").id if user_map.get("Priya Sharma") else adam.id,
                 type="comment",
                 message="Priya Sharma commented on \"Design System and UI Components\": \"This made our sprint delivery 2x faster! 🔥\"",
                 is_read=False,
@@ -336,7 +341,7 @@ def seed():
             ),
             Notification(
                 recipient_id=sachin.id,
-                sender_id=user_map.get("Alex Chen").id if user_map.get("Alex Chen") else 4,
+                sender_id=user_map.get("Alex Chen").id if user_map.get("Alex Chen") else adam.id,
                 type="shoutout",
                 message="Alex Chen recognized you: \"Rapid Bug Resolution and Mentorship\"",
                 is_read=True,
@@ -348,9 +353,9 @@ def seed():
 
     # Seed Moderation Reports if empty
     from src.entities.shoutout_report import ShoutoutReport, ReportStatus
-    if db.query(ShoutoutReport).count() == 0:
+    if db.query(ShoutoutReport).count() == 0 and len(created_shoutouts) >= 3:
         rep1 = ShoutoutReport(
-            shoutout_id=1,
+            shoutout_id=created_shoutouts[0].id,
             reporter_id=sachin.id,
             reason="Unprofessional Tone",
             description="Language could be more constructive and aligned with community guidelines.",
@@ -360,7 +365,7 @@ def seed():
             resolution_notes="Addressed directly with team members in 1-on-1."
         )
         rep2 = ShoutoutReport(
-            shoutout_id=11,
+            shoutout_id=created_shoutouts[-1].id,
             reporter_id=sachin.id,
             reason="Duplicate Recognition",
             description="Cross-posted twice across department channels.",
@@ -370,7 +375,7 @@ def seed():
             resolution_notes="Acknowledged as harmless enthusiasm."
         )
         rep3 = ShoutoutReport(
-            shoutout_id=3,
+            shoutout_id=created_shoutouts[2].id,
             reporter_id=adam.id,
             reason="Inappropriate Content",
             description="Needs review by department administrator.",
